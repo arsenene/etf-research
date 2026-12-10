@@ -140,7 +140,7 @@ section[data-testid="stSidebar"] > div {{ padding-top: 0; }}
 
 /* KPI */
 .kpis, .finds {{ margin-bottom: 0.9rem; }}
-.kpis {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }}
+.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }}
 .kpi {{ background: #fff; border: 1px solid #e6e9ef; border-radius: 16px; padding: 18px 20px;
   box-shadow: 0 1px 2px rgba(16,24,40,.04); }}
 .kpi .l {{ font-size: 13px; color: {INK2}; font-weight: 500; }}
@@ -638,6 +638,8 @@ elif page == "운용사 라인업":
     kpis([("순자산", jo(mine["na_end"].sum(), 2), f"시장 점유율 {mine['na_end'].sum() / MKT_NA:.2%}", ""),
           ("순자산 순위", f"{names.index(mgr) + 1}<small>위</small>", f"운용사 {len(names)}곳 중", ""),
           ("상장 종목", f"{len(mine)}<small>개</small>", f"100억 원 미만 {(mine['na_end'] < 1e10).sum()}종목", ""),
+          ("상위 3종목 순자산 비중", f"{mine['na_end'].nlargest(3).sum() / mine['na_end'].sum():.0%}",
+           f"1위 {mine.loc[mine['na_end'].idxmax(), 'isu_nm']} {mine['na_end'].max() / mine['na_end'].sum():.0%}", ""),
           ("최근 12개월 추정 순유입", money(f12), f"시장 순유입의 {f12 / L12['flow'].sum():.1%}", "pos" if f12 >= 0 else "neg")])
 
     with card("mix"):
