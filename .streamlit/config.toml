@@ -1,0 +1,14 @@
+[theme]
+base = "light"
+primaryColor = "#257de0"
+backgroundColor = "#f4f6f9"
+secondaryBackgroundColor = "#eef1f5"
+textColor = "#161b26"
+font = "'Pretendard Variable', Pretendard, -apple-system, 'Malgun Gothic', sans-serif"
+baseRadius = "10px"
+
+[client]
+toolbarMode = "viewer"
+
+[browser]
+gatherUsageStats = false
