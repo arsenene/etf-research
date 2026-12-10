@@ -39,7 +39,7 @@ SUB_LABEL = {"단기자금:머니마켓": "머니마켓액티브", "단기자금
 FONT = "'Pretendard Variable', Pretendard, -apple-system, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"
 
 st.set_page_config(page_title="국내 ETF 수요와 운용사 라인업", page_icon="📊", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 
 
 @alt.theme.register("etf", enable=True)
