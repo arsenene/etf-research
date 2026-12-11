@@ -1,7 +1,7 @@
 """공개 앱용 집계 파일 내보내기: 로컬 PostgreSQL → app/data/*.csv
 
 앱은 DB에 접속하지 않고 이 파일들만 읽는다. 원천은 공개 데이터(KRX·ECOS)의 집계다.
-먼저 1부·2부·3부 분석을 실행해 data/processed/ 를 최신으로 만든 뒤 실행할 것.
+먼저 1부·2부·3부·4부 분석을 실행해 data/processed/ 를 최신으로 만든 뒤 실행할 것.
 
 산출물 (app/data/):
   monthly.csv          월 × 운용사 × 분석 그룹: 추정 순유입, 월말 순자산
@@ -110,7 +110,10 @@ def main():
                      ("part3_event_summary.csv", "event_summary.csv"),
                      ("part3_event_diff.csv", "event_diff.csv"),
                      ("part3_lag_corr.csv", "lag_corr.csv"),
-                     ("part3_regression.csv", "regression.csv")]:
+                     ("part3_regression.csv", "regression.csv"),
+                     ("part4_age_excl.csv", "age_excl.csv"),
+                     ("part4_new_share.csv", "new_share.csv"),
+                     ("part4_regression_ex6m.csv", "regression_ex6m.csv")]:
         shutil.copyfile(SRC / src, OUT / dst)
         print(f"{dst:22s} 복사")
 

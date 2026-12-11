@@ -20,7 +20,7 @@ PHASES = [  # 기준금리 변경일 기준
     ("인상기", "인상기", "2021-08-26", "2023-01-12"),
     ("고금리유지", "고금리 유지", "2023-01-13", "2024-10-10"),
     ("인하기", "인하기", "2024-10-11", "2025-05-28"),
-    ("저금리유지", "저금리 유지", "2025-05-29", "2026-07-15"),
+    ("저금리유지", "인하 후 동결", "2025-05-29", "2026-07-15"),
     ("재인상기", "재인상기", "2026-07-16", END),
 ]
 PH_LABEL = {k: v for k, v, _, _ in PHASES}
@@ -212,8 +212,9 @@ def load():
     am = pd.read_csv(DATA / "age_matched.csv", dtype={"isu_cd": str})
     pr = pd.read_csv(DATA / "phase_rates.csv")
     ds = pd.read_csv(DATA / "decomp_seg.csv")
-    chk = {n: pd.read_csv(DATA / f"{n}.csv") for n in ("event_summary", "event_diff", "lag_corr", "regression")}
-    for d in (pi, ps, mp, pr, ds):
+    chk = {n: pd.read_csv(DATA / f"{n}.csv") for n in ("event_summary", "event_diff", "lag_corr", "regression",
+                                                        "age_excl", "new_share", "regression_ex6m")}
+    for d in (pi, ps, mp, pr, ds, chk["age_excl"], chk["new_share"]):
         d["phase"] = d["phase"].map(PH_LABEL)
     return m, r, p, pi, ps, co, mp, am, pr, decompose(ds), chk
 
@@ -303,12 +304,38 @@ def show_chart(ch, stretch=True):
 NUM = st.column_config.NumberColumn
 
 
+# ---------------------------------------------------------------- 주소(딥링크)
+# 주소의 ?page=...&mon_type=... 값을 처음 한 번 위젯 값으로 옮기고, 실행이 끝날 때 현재 화면의 값을 주소에 다시 쓴다.
+# 그래서 주소를 복사해 보내면 받은 사람도 같은 화면과 선택으로 열린다.
+PAGE_KEYS = {"금리 국면별 수요": ["mon_type", "sub_part", "sup_part"], "금리 관계 점검": ["reg_var"],
+             "운용사 라인업": ["mgr", "cmp", "share_type"], "순유입 요인 분해": ["dec_phase", "dec_unit", "dec_mgr", "dec_phase2"],
+             "상품군 경쟁": ["grp", "age_days"]}
+if "_link_loaded" not in st.session_state:
+    st.session_state["_link_loaded"] = True
+    for k in ["page"] + sum(PAGE_KEYS.values(), []):
+        if k in st.query_params:
+            v = st.query_params[k]
+            st.session_state[k] = int(v) if k == "age_days" and v.isdigit() else v
+
+
+def init(key, options, default):
+    """위젯 값을 미리 정한다: 주소나 이전 선택이 보기에 없으면 기본값으로. 위젯에는 default를 넘기지 않는다"""
+    if st.session_state.get(key) not in options:
+        st.session_state[key] = default
+    return key
+
+
+def write_link(page):
+    keys = ["page"] + PAGE_KEYS.get(page, [])
+    st.query_params.from_dict({k: str(st.session_state[k]) for k in keys if st.session_state.get(k) is not None})
+
+
 # ---------------------------------------------------------------- 사이드바
 PAGES = ["개요", "금리 국면별 수요", "금리 관계 점검", "운용사 라인업", "순유입 요인 분해", "상품군 경쟁", "방법과 한계"]
 with st.sidebar:
     html('<div class="brand"><div class="logo">ETF</div><div><div class="t">국내 ETF 수요와<br>운용사 라인업</div>'
          '<div class="s">금리 국면별 분석</div></div></div><div class="nav-cap">메뉴</div>')
-    page = st.radio("메뉴", PAGES, key="page", label_visibility="collapsed")
+    page = st.radio("메뉴", PAGES, key=init("page", PAGES, PAGES[0]), label_visibility="collapsed")
     html(f"""<div class="side-info">
       <div class="r"><span>데이터 기준일</span><span>{END}</span></div>
       <div class="r"><span>분석 기간</span><span>2020-01 ~ 2026-11</span></div>
@@ -373,19 +400,26 @@ if page == "개요":
     cc = P[P["category"] == "커버드콜"]
     cc_pos = cc["flow_12m"].fillna(0).clip(lower=0)
     cc_top2 = cc_pos[cc["manager"].isin(TOP2)].sum() / cc_pos.sum()
-    cc180 = AM[(AM["group"] == "커버드콜") & (AM["days"] == 180) & ~AM["manager"].isin(TOP2)].groupby("launch_year")["na"].median() / 1e8
-    reg = CHK["regression"].query("var == 'base_rate'").set_index("type")["coef"]
-    blag = CHK["lag_corr"].query("type == '채권'").set_index("lag")["r"]
+    def hits(group, year):
+        x = AM[(AM["group"] == group) & (AM["days"] == 90) & (AM["launch_year"] == year) & ~AM["manager"].isin(TOP2)]
+        return f"{(x['na'] >= 1e11).sum()}/{len(x)}"
+    mm_late = AM[(AM["group"] == "단기자금:머니마켓") & (AM["days"] == 90) & (AM["launch_year"] >= 2025) & ~AM["manager"].isin(TOP2)]
+    AX, NS = CHK["age_excl"], CHK["new_share"].set_index(["type", "phase"])["new_share"]
+    rx = CHK["regression_ex6m"].query("var == 'base_rate'").set_index(["type", "basis"])["coef"]
+
+    def ax(t, ph, col="상장 6개월 제외"):
+        return AX.loc[(AX["type"] == t) & (AX["phase"] == ph), col].item()
     dm = DS.groupby(["phase", "manager"])[["na0", "mix", "share"]].sum()
     dm = dm[dm["na0"] / dm.groupby("phase")["na0"].transform("sum") >= 0.01].drop(index="기타/미매핑", level=1, errors="ignore")
     dt = DS.groupby("manager")[["mix", "share"]].sum()
 
     finds = [
-        ("금리 수준", f"{pi_at('단기자금', hi):.2f}%", "단기자금 월 순유입률 · 고금리 유지기",
-         "금리 수준이 높을수록 채권·단기자금 순유입이 컸습니다",
-         f"고금리 유지기(2023-01 ~ 2024-10)가 정점이었습니다(채권 {pi_at('채권', hi):.2f}%). 주식시장 수익률과 시간 추세를 함께 넣어도 기준금리 1%p당 "
-         f"채권 {reg['채권']:+.2f}%p, 단기자금 {reg['단기자금']:+.2f}%p가 남았습니다. 결정 직후 20거래일 반응은 우연 범위 안이었고, "
-         f"채권은 {int(blag.idxmax())}개월 전 금리 변화와의 상관이 가장 컸습니다({blag.max():.2f})."),
+        ("고금리 유지", f"{NS[('단기자금', hi)]:.1%}", "고금리 유지기 단기자금 순유입 중 그 시기 신상품 몫",
+         "고금리 유지기 채권·단기자금 유입이 가장 컸고, 대부분 그 시기 신상품으로 들어갔습니다",
+         f"월 순유입률은 단기자금 {pi_at('단기자금', hi):.2f}%, 채권 {pi_at('채권', hi):.2f}%로 여섯 국면 중 가장 높았고, 신상품 몫은 채권도 {NS[('채권', hi)]:.1%}였습니다. "
+         f"상장 6개월 안의 유입을 빼면 단기자금은 {ax('단기자금', hi):.2f}%로 재인상기({ax('단기자금', PH_ORDER[-1]):.2f}%)와 비슷해지고, "
+         f"기준금리 1%p당 회귀 계수도 채권 {rx[('채권', '전체')]:+.2f}%p → {rx[('채권', '상장 6개월 제외')]:+.2f}%p로 줄어듭니다. "
+         "금리 수준 때문인지 신상품 공급 때문인지는 이 자료로 가를 수 없습니다."),
         ("커버드콜", f"{pi_at('커버드콜', PH_ORDER[-1]):.2f}%", "재인상기 월 순유입률",
          "커버드콜은 여러 금리 국면에 걸쳐 수요가 이어졌습니다",
          f"고금리 유지기 이후 {cc_path}로, 특정 금리 국면에 묶이지 않았습니다."),
@@ -394,11 +428,12 @@ if page == "개요":
          "인하기부터 머니마켓액티브 순유입과 CD금리·KOFR형 순유출이 함께 나타납니다. 같은 투자자가 갈아탔는지는 집계 데이터로 알 수 없습니다."),
         ("머니마켓 경쟁", f"{(am90['na'] >= 1e11).sum()} / {len(am90)}", "2024년 상장 상위 2사 외 상품 중 90일 시점 1,000억 이상",
          "머니마켓액티브는 상위 2사 밖 신상품도 자리를 잡았습니다",
-         "한 상품이 순자산의 절반을 차지하는 집중 시장이지만, 늦게 나온 상품도 상장 초기에 규모를 확보한 경우가 많았습니다."),
-        ("커버드콜 경쟁", f"{cc_top2:.0%}", "최근 12개월 상품 순유입 중 상위 2사 몫",
-         "커버드콜은 순유입이 상위 2사 상품에 몰렸습니다",
-         f"상위 2사 외 신상품은 상장 180일 시점 순자산 중앙값이 {cc180.min():,.0f}억 ~ {cc180.max():,.0f}억 원이었습니다(상장 연도별). "
-         "늦게 나와 자리 잡은 상품은 기초자산이 분명했습니다."),
+         f"한 상품이 순자산의 절반을 차지하는 집중 시장이지만, 늦게 나온 상품도 상장 초기에 규모를 확보한 경우가 많았습니다. "
+         f"2025년 이후 상장한 상위 2사 외 상품은 {len(mm_late)}개뿐이라 그 뒤 흐름은 판단하기 이릅니다."),
+        ("커버드콜 경쟁", hits("커버드콜", 2024).replace("/", " / "), "2024년 상장 상위 2사 외 상품 중 90일 시점 1,000억 이상",
+         "커버드콜은 상위 2사 밖 신상품이 자리 잡기 어려웠습니다",
+         f"같은 기준으로 머니마켓액티브는 {hits('단기자금:머니마켓', 2024)}였습니다. 2025년 상장분은 {hits('커버드콜', 2025)}, 2026년은 {hits('커버드콜', 2026)}였고, "
+         f"최근 12개월 상품 순유입의 {cc_top2:.0%}가 상위 2사 상품으로 갔습니다."),
         ("요인 분해", jo(dm["share"].abs().sum()), f"점유 효과 절댓값 합계 · 구성 효과는 {jo(dm['mix'].abs().sum())}",
          "주요 운용사의 국면별 사례에서 점유 효과의 크기가 구성 효과보다 컸습니다",
          f"순자산 1% 이상 운용사의 국면별 {len(dm)}개 사례를 절댓값으로 더한 값입니다. 점유 효과에는 기존 순자산이 없던 새 상품군으로의 유입도 들어갑니다. "
@@ -414,7 +449,7 @@ if page == "개요":
     with card("guide"):
         head("둘러보기", "이 앱에서 볼 수 있는 것")
         html("""<div class="guide" style="margin-top:14px">
-          <div class="g"><div class="t"><span>01</span>금리 국면별 수요</div><div class="x">유형별 순유입률, 월별 흐름과 기준금리, 단기자금·채권 세부 유형, 금리·주식시장 지표와의 상관</div></div>
+          <div class="g"><div class="t"><span>01</span>금리 국면별 수요</div><div class="x">유형별 순유입률, 월별 흐름과 기준금리, 단기자금·채권 세부 유형, 신상품을 뺀 순유입률, 금리·주식시장 지표와의 상관</div></div>
           <div class="g"><div class="t"><span>02</span>금리 관계 점검</div><div class="x">주식시장·추세를 통제한 회귀, 기준금리 결정일 전후 비교, 시차 상관으로 금리 수준과의 관계를 확인</div></div>
           <div class="g"><div class="t"><span>03</span>운용사 라인업</div><div class="x">운용사를 골라 시장 대비 유형 구성, 유형별 점유율 추이, 국면별 순유입, 상품 목록을 확인. 다른 운용사와 나란히 비교</div></div>
           <div class="g"><div class="t"><span>04</span>순유입 요인 분해</div><div class="x">운용사 순유입을 시장·구성·점유 효과로 나눠, 라인업이 국면별 수요에 맞았는지와 유형 안에서 이겼는지를 구분</div></div>
@@ -484,7 +519,7 @@ elif page == "금리 국면별 수요":
     with card("monthly"):
         head("02 · 월별 흐름", "월 추정 순유입과 기준금리",
              "두 지표는 단위가 달라 축을 하나로 겹치지 않고 위아래로 나눴습니다. 옅은 회색 띠는 국면 구분입니다.")
-        t = st.segmented_control("유형", TYPES, default="단기자금", key="mon_type") or "단기자금"
+        t = st.segmented_control("유형", TYPES, key=init("mon_type", TYPES, "단기자금")) or "단기자금"
         mm = M[M["type"] == t].groupby("month", as_index=False)[["flow", "na"]].sum()
         mm["순유입(조)"] = mm["flow"] / 1e12
         x = alt.X("month:T", title=None, axis=alt.Axis(format="%Y", tickCount="year", grid=False))
@@ -502,7 +537,7 @@ elif page == "금리 국면별 수요":
     with card("sub"):
         head("03 · 세부 유형", "단기자금·채권 안에서는 어디로 갔나",
              "같은 단기자금 안에서도 국면에 따라 순유입이 몰린 상품이 다릅니다. 채권 세부 묶음은 종목명 규칙으로 나눴습니다.")
-        part = st.segmented_control("유형", ["단기자금", "채권"], default="단기자금", key="sub_part") or "단기자금"
+        part = st.segmented_control("유형", ["단기자금", "채권"], key=init("sub_part", ["단기자금", "채권"], "단기자금")) or "단기자금"
         sd = PS[PS["grp"].str.startswith(part)].copy()
         sd["세부"] = sd["grp"].map(lambda g: SUB_LABEL.get(g, g.split(":")[1]))
         subs = list(sd.groupby("세부")["intensity_pct"].apply(lambda s: s.abs().sum()).sort_values(ascending=False).index)[:4]
@@ -518,26 +553,56 @@ elif page == "금리 국면별 수요":
         zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=AXIS).encode(y="y:Q")
         show_chart((sc + zero).properties(height=280))
 
+    with card("supply"):
+        head("04 · 신상품 효과", "그 시기 새로 상장된 상품을 빼면 정점이 남는가",
+             "국면별 순유입률을 상장 후 3·6·12개월 안의 순유입을 뺀 값으로 다시 계산했습니다(분모는 같음). "
+             "막대가 오른쪽으로 갈수록 갓 상장한 상품의 유입을 더 많이 뺀 값입니다.")
+        sp = st.segmented_control("유형", ["단기자금", "채권"], key=init("sup_part", ["단기자금", "채권"], "단기자금")) or "단기자금"
+        BASES = ["전체", "상장 3개월 제외", "상장 6개월 제외", "상장 12개월 제외"]
+        ax_ = CHK["age_excl"]
+        al = ax_[ax_["type"] == sp].melt(id_vars=["phase"], value_vars=BASES, var_name="기준", value_name="r")
+        ac = alt.Chart(al).mark_bar(cornerRadiusEnd=3).encode(
+            x=alt.X("phase:N", sort=PH_ORDER, title=None, axis=alt.Axis(labelAngle=0, ticks=False, labelFontWeight=600)),
+            xOffset=alt.XOffset("기준:N", sort=BASES),
+            y=alt.Y("r:Q", title="월 순유입률(%)"),
+            color=alt.Color("기준:N", sort=BASES, scale=alt.Scale(domain=BASES, range=["#0e3a75", "#3f7fd0", "#8db6ea", "#cfe0f6"]), title=None),
+            tooltip=[alt.Tooltip("phase:N", title="국면"), alt.Tooltip("기준:N"), alt.Tooltip("r:Q", title="월 순유입률(%)", format=".2f")])
+        zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color=AXIS).encode(y="y:Q")
+        show_chart((ac + zero).properties(height=260))
+        ns_ = CHK["new_share"]
+        nt = ns_[ns_["type"] == sp][["phase", "flow_tr", "new_flow_tr", "new_share"]].copy()
+        nt["new_share"] = 100 * nt["new_share"]
+        nt.columns = ["국면", "순유입(조)", "그 국면 신상품 순유입(조)", "신상품 몫"]
+        st.dataframe(nt, hide_index=True, width="stretch", row_height=36, column_config={
+            "순유입(조)": NUM(format="%.1f"), "그 국면 신상품 순유입(조)": NUM(format="%.1f"),
+            "신상품 몫": st.column_config.ProgressColumn(format="%.1f%%", min_value=0, max_value=100)})
+        html('<div class="callout"><b>읽는 법</b>: 고금리 유지기 단기자금·채권 유입의 약 4분의 3은 그 국면에 상장한 상품으로 들어갔습니다. '
+             '상장 6개월 안의 유입을 빼면 단기자금의 고금리 유지기 값은 재인상기와 비슷해지고, 채권은 인상기보다 낮아집니다. '
+             '투자자 수요가 먼저였는지 운용사의 신상품 공급이 먼저였는지는 이 자료로 가릴 수 없습니다.</div>')
+        note("2020-01-02 이전 상장 종목은 상장일을 알 수 없어 기존 상품으로 둡니다. 순유입이 음수인 국면은 신상품 몫을 비웠습니다.")
+
 # ---------------------------------------------------------------- 1-2. 금리 관계 점검
 elif page == "금리 관계 점검":
     page_head("시장 분석", "금리 관계 점검",
-              "'금리 수준이 높을수록 채권·단기자금 순유입이 컸다'는 관찰이 주식시장 흐름이나 시간 추세로도 설명되는지, "
+              "'금리가 높은 국면에 채권·단기자금 순유입이 컸다'는 관찰이 주식시장 흐름이나 시간 추세로도 설명되는지, "
               "금리 결정에 바로 반응했는지, 시차가 있는지 세 가지 방법으로 확인합니다.")
     REG, ESUM, LAG = CHK["regression"], CHK["event_summary"], CHK["lag_corr"]
     CK_TYPES = ["단기자금", "채권", "커버드콜", "국내주식", "해외주식", "혼합·자산배분", "기타"]
     rb = REG[REG["var"] == "base_rate"].set_index("type")
     lb = LAG[LAG["type"] == "채권"].set_index("lag")["r"]
     eh = ESUM[(ESUM["kind"] == "인상") & (ESUM["type"] == "단기자금")].iloc[0]
+    rx6 = CHK["regression_ex6m"].query("var == 'base_rate' and basis == '상장 6개월 제외'").set_index("type")[["coef", "t"]].stack()
     cells = [
         ("통제 후에도", f"{rb.loc['채권', 'coef']:+.2f}%p", f"기준금리 1%p당 채권 월 순유입률 · t값 {rb.loc['채권', 't']:.1f}",
-         "주식시장과 추세를 넣어도 금리 수준과의 관계가 남았습니다",
-         f"단기자금도 {rb.loc['단기자금', 'coef']:+.2f}%p(t값 {rb.loc['단기자금', 't']:.1f})였고, 해외주식은 반대 방향({rb.loc['해외주식', 'coef']:+.2f}%p)이었습니다."),
+         "통제 후에도 관계가 남았지만, 신상품 유입을 빼면 약해집니다",
+         f"단기자금도 {rb.loc['단기자금', 'coef']:+.2f}%p(t값 {rb.loc['단기자금', 't']:.1f})였습니다. 상장 6개월 안의 유입을 빼면 "
+         f"채권 {rx6.loc[('채권', 'coef')]:+.2f}%p(t값 {rx6.loc[('채권', 't')]:.1f}), 단기자금 {rx6.loc[('단기자금', 'coef')]:+.2f}%p(t값 {rx6.loc[('단기자금', 't')]:.1f})로 줄어듭니다."),
         ("결정일 반응", f"{eh['placebo_pctile']:.0f}번째", "인상 직후 단기자금 변화의 플라시보 백분위",
          "금리 결정 직후 20거래일의 변화는 우연 범위 안이었습니다",
          "인상 뒤 단기자금이 늘고 인하 뒤 줄어드는 방향은 맞지만, 아무 날짜를 같은 수만큼 골랐을 때의 90% 범위를 벗어나지 않았습니다."),
         ("시차", f"{lb.max():.2f}", f"채권 순유입률과 {int(lb.idxmax())}개월 전 금리 변화의 상관",
          "채권 수요는 금리 변화보다 몇 달 늦게 따라왔습니다",
-         f"같은 달 상관은 {lb.loc[0]:.2f}였고 시차가 길수록 커졌습니다. 자금은 결정 자체보다 높아진 금리 수준이 자리 잡은 뒤에 움직였습니다."),
+         f"같은 달 상관은 {lb.loc[0]:.2f}였고 시차가 길수록 커졌습니다. 금리 인상 몇 달 뒤는 채권·단기자금 신상품 출시가 몰린 시기와도 겹칩니다."),
     ]
     html('<div class="finds">' + "".join(
         f'<div class="find"><span class="tag">{t}</span><div class="num">{n}</div><div class="cap">{c}</div>'
@@ -550,7 +615,7 @@ elif page == "금리 관계 점검":
         VARS = {"기준금리 수준": ("base_rate", "기준금리 1%p당 월 순유입률 변화(%p)"),
                 "3개월 금리 변화": ("base_chg_3m", "3개월 금리 변화 1%p당 월 순유입률 변화(%p)"),
                 "KOSPI200 3개월 수익률": ("k200_ret_3m", "수익률 1%p당 월 순유입률 변화(%p)")}
-        vsel = st.segmented_control("변수", list(VARS), default="기준금리 수준", key="reg_var") or "기준금리 수준"
+        vsel = st.segmented_control("변수", list(VARS), key=init("reg_var", list(VARS), "기준금리 수준")) or "기준금리 수준"
         vk, vt = VARS[vsel]
         rr = REG[REG["var"] == vk].copy()
         rr["se"] = rr["coef"] / rr["t"]
@@ -567,6 +632,11 @@ elif page == "금리 관계 점검":
         lab = base.mark_text(dy=-13, fontSize=11.5, fontWeight=600, color=INK2).encode(x="coef:Q", text=alt.Text("coef:Q", format="+.2f"))
         zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color=INK3, strokeDash=[4, 3]).encode(x="x:Q")
         show_chart(alt.layer(zero, whisk, dot, lab).properties(height=alt.Step(44)))
+        if vk == "base_rate":
+            html('<div class="callout"><b>신상품 효과</b>: 같은 식을 상장 6개월 안의 순유입을 뺀 월 순유입률로 다시 추정하면 기준금리 계수는 '
+                 f'채권 {rb.loc["채권", "coef"]:+.2f} → {rx6.loc[("채권", "coef")]:+.2f}%p(t값 {rx6.loc[("채권", "t")]:.1f}), '
+                 f'단기자금 {rb.loc["단기자금", "coef"]:+.2f} → {rx6.loc[("단기자금", "coef")]:+.2f}%p(t값 {rx6.loc[("단기자금", "t")]:.1f})로 줄어듭니다. '
+                 '금리가 높던 시기에 신상품이 많이 나와, 금리 수준의 영향과 신상품 공급의 영향이 섞여 있습니다.</div>')
         note("2020-04 ~ 2026-11, 80개월(커버드콜 등 늦게 커진 유형은 앞 기간 값이 0에 가깝습니다). 파란 점은 95% 구간이 0을 지나지 않는 경우입니다. 관계의 크기를 보는 기술통계이며 인과 추정이 아닙니다.")
 
     with card("event"):
@@ -629,8 +699,9 @@ elif page == "운용사 라인업":
     names = [m for m in MGRS.index if MGRS[m] > 0]
     with card("mgr_pick"):
         c1, c2 = st.columns(2)
-        mgr = c1.selectbox("운용사", names, index=0)
-        cmp_ = c2.selectbox("비교 운용사 (선택)", ["없음"] + [n for n in names if n != mgr], index=0)
+        mgr = c1.selectbox("운용사", names, key=init("mgr", names, names[0]))
+        copts = ["없음"] + [n for n in names if n != mgr]
+        cmp_ = c2.selectbox("비교 운용사 (선택)", copts, key=init("cmp", copts, "없음"))
     sel = [mgr] + ([cmp_] if cmp_ != "없음" else [])
 
     mine = ALIVE[ALIVE["manager"] == mgr]
@@ -689,7 +760,7 @@ elif page == "운용사 라인업":
 
     with card("share"):
         head("추이", "유형별 순자산 점유율 추이", "그 유형 전체 순자산 중 운용사 몫의 월말 추이입니다.")
-        t2 = st.segmented_control("유형", TYPES, default="국내주식", key="share_type") or "국내주식"
+        t2 = st.segmented_control("유형", TYPES, key=init("share_type", TYPES, "국내주식")) or "국내주식"
         g = M[M["type"] == t2].groupby(["month", "manager"], as_index=False)["na"].sum()
         g["점유율"] = g["na"] / g.groupby("month")["na"].transform("sum")
         g = g[g["manager"].isin(sel)]
@@ -775,9 +846,9 @@ elif page == "순유입 요인 분해":
              "국면을 고르면 그 국면 순자산 점유율 1% 이상인 운용사를 비교합니다. 순자산 대비(%p)로 보면 운용사 크기와 상관없이 비교할 수 있습니다.")
         c1, c2 = st.columns([3, 1.2])
         with c1:
-            per = st.segmented_control("국면", PERIODS, default="저금리 유지", key="dec_phase") or "저금리 유지"
+            per = st.segmented_control("국면", PERIODS, key=init("dec_phase", PERIODS, PH_LABEL["저금리유지"])) or PH_LABEL["저금리유지"]
         with c2:
-            unit = st.segmented_control("단위", ["순자산 대비", "금액"], default="순자산 대비", key="dec_unit") or "순자산 대비"
+            unit = st.segmented_control("단위", ["순자산 대비", "금액"], key=init("dec_unit", ["순자산 대비", "금액"], "순자산 대비")) or "순자산 대비"
         a = dsum(per, "manager").drop(index="기타/미매핑", errors="ignore")
         a = a[a["na0"] / a["na0"].sum() >= 0.01].sort_values("na0", ascending=False)
         rows = []
@@ -837,8 +908,8 @@ elif page == "순유입 요인 분해":
     names = [m for m in MGRS.index if MGRS[m] > 0]
     with card("dec_pick"):
         c1, c2 = st.columns([1, 2])
-        mgr = c1.selectbox("운용사", names, index=0, key="dec_mgr")
-        per2 = c2.segmented_control("국면", PERIODS, default=ALL, key="dec_phase2") or ALL
+        mgr = c1.selectbox("운용사", names, key=init("dec_mgr", names, names[0]))
+        per2 = c2.segmented_control("국면", PERIODS, key=init("dec_phase2", PERIODS, ALL)) or ALL
     z = dsum(per2, "manager")
     zr = z.loc[mgr] if mgr in z.index else pd.Series(0.0, index=z.columns)
     pct = (lambda c: f"순자산 대비 {rate(zr, c):+.2f}%p") if zr["na0"] > 0 else (lambda c: "")
@@ -916,7 +987,7 @@ elif page == "상품군 경쟁":
               "채권: 만기매칭": ("grp", "채권:만기매칭"), "해외주식": ("category", "해외주식"),
               "국내주식": ("category", "국내주식"), "혼합·자산배분": ("category", "혼합·자산배분")}
     with card("grp_pick"):
-        gname = st.selectbox("상품군", list(GROUPS))
+        gname = st.selectbox("상품군", list(GROUPS), key=init("grp", list(GROUPS), list(GROUPS)[0]))
     col, val = GROUPS[gname]
     gp = P[P["grp"].isin(val)] if col == "grp_in" else P[P[col] == val]
     ga = gp[gp["na_end"] > 0]
@@ -953,7 +1024,7 @@ elif page == "상품군 경쟁":
         if amg is None:
             st.info("이 비교는 머니마켓액티브와 커버드콜에서만 계산했습니다. 위에서 둘 중 하나를 고르세요.")
         else:
-            days = st.segmented_control("상장 후 기간", [90, 180], default=90, format_func=lambda d: f"{d}일 시점", key="age_days") or 90
+            days = st.segmented_control("상장 후 기간", [90, 180], format_func=lambda d: f"{d}일 시점", key=init("age_days", [90, 180], 90)) or 90
             a = AM[(AM["group"] == amg) & (AM["days"] == days)].copy()
             ORD = ["삼성·미래에셋", "그 외 운용사"]
             a["구분"] = np.where(a["manager"].isin(TOP2), ORD[0], ORD[1])
@@ -1015,6 +1086,7 @@ elif page == "방법과 한계":
           <div class="k">순유입 요인 분해</div><div>운용사 순유입 = 시장 효과 + 구성 효과 + 점유 효과. 매달(국면 경계에서 자른 달력 월) 직전 거래일 순자산 기준으로
             시장 효과 = 순자산 × 시장 순유입률, 구성 효과 = Σ 그룹 순자산 × (그룹 순유입률 − 시장 순유입률), 점유 효과 = 순유입 − Σ 그룹 순자산 × 그룹 순유입률.
             그룹은 20개 분석 그룹이고, 직전 순자산이 없는 새 그룹으로의 순유입은 점유 효과에 넣었습니다.</div>
+          <div class="k">신상품 효과</div><div>상장 후 3·6·12개월 안의 순유입을 빼고 국면별 순유입률을 다시 계산했습니다(분모는 같음). 2020-01-02 이전 상장 종목은 상장일을 알 수 없어 기존 상품으로 둡니다. 국면 안 신상품 몫은 그 국면 안에 상장한 상품의 순유입 ÷ 국면 전체 순유입입니다.</div>
           <div class="k">유형 분류</div><div>종목명 규칙으로 정했습니다. 채권 세부(만기매칭·국내장기·해외·국내종합·단중기)와
             커버드콜 세부(국내기초·해외기초·채권형)도 종목명 규칙입니다.</div>
         </div>""")
@@ -1028,12 +1100,13 @@ elif page == "방법과 한계":
             head("한계", "해석할 때 주의할 점")
             html("""<div class="defs" style="grid-template-columns:28px 1fr;margin-top:16px">
               <div class="k">1</div><div>추정 순유입은 실제 설정·환매 자료와 다를 수 있습니다.</div>
-              <div class="k">2</div><div>금리와의 관계는 월별 자료로 본 기술통계입니다. 회귀에 주식시장 수익률과 시간 추세를 넣었지만 투자자 구성 변화, 신상품 출시 같은 다른 요인은 통제하지 못했고 인과관계도 아닙니다.</div>
+              <div class="k">2</div><div>금리와의 관계는 월별 자료로 본 기술통계입니다. 회귀에 주식시장 수익률과 시간 추세를 넣었지만 투자자 구성 변화 같은 다른 요인은 통제하지 못했고 인과관계도 아닙니다. 특히 고금리 유지기 유입의 4분의 3이 그 시기 신상품으로 들어가, 금리 수준의 영향과 신상품 공급의 영향을 이 자료로는 가를 수 없습니다(금리 국면별 수요 04).</div>
               <div class="k">3</div><div>재인상기는 5개월(2026-07-16 ~ 11-30)뿐입니다. 국면 월 수는 걸친 달력 월로 셌는데, 실제 일수로 나눠도
                 값이 5~8% 커질 뿐 단기자금·채권의 정점(고금리 유지)과 국면 순서는 같았습니다.</div>
               <div class="k">4</div><div>집계 자료라 투자자가 어느 상품에서 어느 상품으로 옮겼는지는 알 수 없습니다.</div>
               <div class="k">5</div><div>일부 종목은 분류가 애매합니다(한국·해외 혼합 테마, 해외 기업 밸류체인 등은 국내주식으로 남김).</div>
             </div>""")
 
+write_link(page)
 html(f'<div class="foot">자료: 한국거래소 KRX OPEN API, 한국은행 ECOS · 데이터 기준일 {END}<br>'
-     '분석 코드: src/analysis_01_market.py, src/analysis_02_capture.py, src/analysis_03_rate_check.py, src/export_app.py(요인 분해 자료), app/app.py</div>')
+     '분석 코드: src/analysis_01_market.py, src/analysis_02_capture.py, src/analysis_03_rate_check.py, src/analysis_04_supply.py, src/export_app.py(요인 분해 자료), app/app.py</div>')
