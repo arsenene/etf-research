@@ -130,7 +130,8 @@ def cohort(p: pd.DataFrame, grps: list[str]) -> pd.DataFrame:
 
 
 def age_matched(grps: list[str], days=(90, 180)) -> pd.DataFrame:
-    """상장 후 N일 시점(그 이전 마지막 거래일) 순자산. 2024년 이후 상장, 기준일까지 N일이 지난 상품만"""
+    """상장 후 N일 시점(그 이전 마지막 거래일) 순자산과, 첫날 설정분을 뺀 상장 후 N일간 추정 순유입.
+    2024년 이후 상장, 기준일까지 N일이 지난 상품만"""
     rows = []
     for g in grps:
         cond = "e.sub_category = '머니마켓'" if g == "단기자금:머니마켓" else "e.category = '커버드콜'"
@@ -138,10 +139,14 @@ def age_matched(grps: list[str], days=(90, 180)) -> pd.DataFrame:
             df = query(f"""
                 SELECT e.isu_cd, e.isu_nm, e.first_seen, COALESCE(b.manager, '기타/미매핑') AS manager,
                        (SELECT d.net_asset FROM fact_etf_daily d WHERE d.isu_cd = e.isu_cd
-                         AND d.bas_dd <= e.first_seen + {n} ORDER BY d.bas_dd DESC LIMIT 1) AS na
+                         AND d.bas_dd <= e.first_seen + {n} ORDER BY d.bas_dd DESC LIMIT 1) AS na,
+                       (SELECT d.net_asset FROM fact_etf_daily d WHERE d.isu_cd = e.isu_cd
+                         AND d.bas_dd = e.first_seen) AS na0,
+                       (SELECT COALESCE(SUM(v.net_flow), 0) FROM v_etf_flow_daily v WHERE v.isu_cd = e.isu_cd
+                         AND v.bas_dd > e.first_seen AND v.bas_dd <= e.first_seen + {n}) AS flow
                 FROM dim_etf e LEFT JOIN dim_brand b ON b.brand = e.brand
                 WHERE {cond} AND e.first_seen >= '2024-01-01' AND e.first_seen + {n} <= DATE '{END}'""")
-            df["na"] = df["na"].astype(float)
+            df[["na", "na0", "flow"]] = df[["na", "na0", "flow"]].astype(float)
             df["group"], df["days"] = g, n
             rows.append(df)
     out = pd.concat(rows, ignore_index=True)

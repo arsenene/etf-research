@@ -402,7 +402,7 @@ if page == "개요":
     cc_top2 = cc_pos[cc["manager"].isin(TOP2)].sum() / cc_pos.sum()
     def hits(group, year):
         x = AM[(AM["group"] == group) & (AM["days"] == 90) & (AM["launch_year"] == year) & ~AM["manager"].isin(TOP2)]
-        return f"{(x['na'] >= 1e11).sum()}/{len(x)}"
+        return f"{(x['flow'] >= 1e11).sum()}/{len(x)}"
     mm_late = AM[(AM["group"] == "단기자금:머니마켓") & (AM["days"] == 90) & (AM["launch_year"] >= 2025) & ~AM["manager"].isin(TOP2)]
     AX, NS = CHK["age_excl"], CHK["new_share"].set_index(["type", "phase"])["new_share"]
     rx = CHK["regression_ex6m"].query("var == 'base_rate'").set_index(["type", "basis"])["coef"]
@@ -426,11 +426,12 @@ if page == "개요":
         ("단기자금", f"{mm_last:.2f}조", "재인상기 머니마켓액티브 월평균 순유입",
          "단기자금 순유입의 중심이 머니마켓형으로 바뀌었습니다",
          "인하기부터 머니마켓액티브 순유입과 CD금리·KOFR형 순유출이 함께 나타납니다. 같은 투자자가 갈아탔는지는 집계 데이터로 알 수 없습니다."),
-        ("머니마켓 경쟁", f"{(am90['na'] >= 1e11).sum()} / {len(am90)}", "2024년 상장 삼성·미래에셋 외 상품 중 상장 90일 시점 1,000억 이상",
+        ("머니마켓 경쟁", f"{(am90['flow'] >= 1e11).sum()} / {len(am90)}", "2024년 상장 삼성·미래에셋 외 상품 중 상장 후 90일 추가 순유입 1,000억 이상",
          "머니마켓액티브는 상위 2사 밖 신상품도 자리를 잡았습니다",
-         f"한 상품이 순자산의 절반을 차지하는 집중 시장이지만, 늦게 나온 상품도 상장 초기에 규모를 확보한 경우가 많았습니다. "
+         f"한 상품이 순자산의 절반을 차지하는 집중 시장이지만, 늦게 나온 상품 중 {(am90['flow'] >= 1e11).sum()}개는 상장 후 90일 동안 1,000억 원 이상을 추가로 모았습니다. "
+         f"첫날 설정분은 빼고 셌습니다(90일 시점 순자산으로 세면 {(am90['na'] >= 1e11).sum()}개). "
          f"2025년 이후 상장한 상위 2사(삼성·미래에셋) 외 상품은 {len(mm_late)}개뿐이라 그 뒤 흐름은 판단하기 이릅니다."),
-        ("커버드콜 경쟁", hits("커버드콜", 2024).replace("/", " / "), "2024년 상장 삼성·미래에셋 외 상품 중 상장 90일 시점 1,000억 이상",
+        ("커버드콜 경쟁", hits("커버드콜", 2024).replace("/", " / "), "2024년 상장 삼성·미래에셋 외 상품 중 상장 후 90일 추가 순유입 1,000억 이상",
          "커버드콜은 상위 2사 밖 신상품이 자리 잡기 어려웠습니다",
          f"같은 기준으로 머니마켓액티브는 {hits('단기자금:머니마켓', 2024)}였습니다. 2025년 상장분은 {hits('커버드콜', 2025)}, 2026년은 {hits('커버드콜', 2026)}였고, "
          f"최근 12개월 자금이 들어온 상품들의 유입액 중 {cc_top2:.0%}가 상위 2사 상품으로 갔습니다."),
@@ -1020,7 +1021,7 @@ elif page == "상품군 경쟁":
     amg = {"머니마켓액티브": "단기자금:머니마켓", "커버드콜": "커버드콜"}.get(gname)
     with card("age"):
         head("신상품", "신상품은 상장 후 얼마나 컸나",
-             "11월 말 하루 기준으로 비교하면 최근 상장 상품일수록 기간이 짧아 불리합니다. 그래서 상장 후 같은 기간이 지난 시점의 순자산끼리 비교했습니다.")
+             "11월 말 하루 기준으로 비교하면 최근 상장 상품일수록 기간이 짧아 불리합니다. 그래서 상장 후 같은 기간 동안 추가로 들어온 자금끼리 비교했습니다. 첫날 설정분은 상장 준비 단계에서 정해지므로 뺐습니다.")
         if amg is None:
             st.info("이 비교는 머니마켓액티브와 커버드콜에서만 계산했습니다. 위에서 둘 중 하나를 고르세요.")
         else:
@@ -1029,33 +1030,38 @@ elif page == "상품군 경쟁":
             ORD = ["삼성·미래에셋", "그 외 운용사"]
             a["구분"] = np.where(a["manager"].isin(TOP2), ORD[0], ORD[1])
             a["순자산(억)"] = a["na"] / 1e8
+            a["첫날 순자산(억)"] = a["na0"] / 1e8
+            a["추가 순유입(억)"] = a["flow"] / 1e8
             dots = alt.Chart(a).mark_circle(size=90, opacity=0.9, stroke="white", strokeWidth=1.5).encode(
-                x=alt.X("순자산(억):Q", scale=alt.Scale(type="log"), title="순자산(억 원, 로그 눈금)",
-                        axis=alt.Axis(values=[100, 300, 1000, 3000, 10000, 30000], format=",", grid=True)),
+                x=alt.X("추가 순유입(억):Q", scale=alt.Scale(type="symlog", constant=100),
+                        title=f"상장 후 {days}일 추가 순유입(억 원, 첫날 설정분 제외, 로그형 눈금)",
+                        axis=alt.Axis(values=[-1000, 0, 100, 300, 1000, 3000, 10000, 30000], format=",", grid=True)),
                 y=alt.Y("구분:N", sort=ORD, title=None, axis=alt.Axis(ticks=False, domain=False, labelFontWeight=600, labelFontSize=13)),
                 yOffset=alt.YOffset("jit:Q", scale=alt.Scale(domain=[-1, 1])),
                 color=alt.Color("구분:N", scale=alt.Scale(domain=ORD, range=["#9aa5b5", S[0]]), legend=None),
                 tooltip=[alt.Tooltip("isu_nm:N", title="종목"), alt.Tooltip("manager:N", title="운용사"),
-                         alt.Tooltip("first_seen:N", title="상장일"), alt.Tooltip("순자산(억):Q", format=",.0f")],
+                         alt.Tooltip("first_seen:N", title="상장일"), alt.Tooltip("첫날 순자산(억):Q", format=",.0f"),
+                         alt.Tooltip("추가 순유입(억):Q", format=",.0f"), alt.Tooltip("순자산(억):Q", title=f"{days}일 시점 순자산(억)", format=",.0f")],
             ).transform_calculate(jit="sin(datum.na) * 0.7")
             rule = alt.Chart(pd.DataFrame({"x": [1000]})).mark_rule(color=NEG, strokeDash=[4, 3], strokeWidth=1.2).encode(x="x:Q")
             rlab = alt.Chart(pd.DataFrame({"x": [1000], "t": ["1,000억"]})).mark_text(
                 color=NEG, fontSize=11.5, fontWeight=600, align="left", dx=5, baseline="top").encode(x="x:Q", y=alt.value(2), text="t:N")
-            med = a.groupby("구분", as_index=False)["순자산(억)"].median()
+            med = a.groupby("구분", as_index=False)["추가 순유입(억)"].median()
             medm = alt.Chart(med).mark_tick(color=INK, thickness=2.5, size=46).encode(
-                x="순자산(억):Q", y=alt.Y("구분:N", sort=ORD),
-                tooltip=[alt.Tooltip("구분:N"), alt.Tooltip("순자산(억):Q", title="중앙값(억)", format=",.0f")])
+                x="추가 순유입(억):Q", y=alt.Y("구분:N", sort=ORD),
+                tooltip=[alt.Tooltip("구분:N"), alt.Tooltip("추가 순유입(억):Q", title="중앙값(억)", format=",.0f")])
             show_chart(alt.layer(rule, rlab, dots, medm).properties(height=alt.Step(110)))
-            sm = a.groupby(["구분", "launch_year"]).agg(n=("na", "size"), med=("순자산(억)", "median"),
-                                                     hit=("na", lambda s: int((s >= 1e11).sum()))).reset_index()
+            sm = a.groupby(["구분", "launch_year"]).agg(n=("flow", "size"), med=("추가 순유입(억)", "median"),
+                                                     hit=("flow", lambda s: int((s >= 1e11).sum()))).reset_index()
             sm["비율"] = 100 * sm["hit"] / sm["n"]
             sm["launch_year"] = sm["launch_year"].astype(int).astype(str)
             sm["med"] = sm["med"].round()
-            sm.columns = ["구분", "상장 연도", "상품 수", "순자산 중앙값(억)", "1,000억 이상", "1,000억 이상 비율"]
+            sm.columns = ["구분", "상장 연도", "상품 수", "추가 순유입 중앙값(억)", "1,000억 이상", "1,000억 이상 비율"]
             st.dataframe(sm, hide_index=True, width="stretch", row_height=38, column_config={
-                "순자산 중앙값(억)": NUM(format="localized"),
+                "추가 순유입 중앙값(억)": NUM(format="localized"),
                 "1,000억 이상 비율": st.column_config.ProgressColumn(format="%.0f%%", min_value=0, max_value=100)})
-            note(f"2024년 이후 상장해 {days}일이 지난 상품만. 검은 세로 막대는 중앙값, 주황 점선은 1,000억 원입니다.")
+            note(f"2024년 이후 상장해 {days}일이 지난 상품만. 추가 순유입은 상장좌수 변화로 추정했고 첫날 설정분은 뺐습니다. "
+                 "검은 세로 막대는 중앙값, 주황 점선은 1,000억 원입니다. 점에 마우스를 올리면 첫날 순자산과 그 시점 순자산도 볼 수 있습니다.")
 
     with card("grp_list"):
         head("상품", f"{gname} 상품 목록", "순자산 큰 순서입니다. 열 이름을 누르면 정렬됩니다.")
