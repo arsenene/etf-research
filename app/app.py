@@ -3,6 +3,7 @@
 데이터는 app/data/*.csv (src/export_app.py 로 만든 집계 파일)만 읽는다.
 실행: streamlit run app/app.py
 """
+import hashlib
 from pathlib import Path
 
 import altair as alt
@@ -198,8 +199,16 @@ section[data-testid="stSidebar"] > div {{ padding-top: 0; }}
 
 
 # ---------------------------------------------------------------- 데이터
+def data_version() -> str:
+    """데이터 파일 내용이 바뀌면 캐시를 새로 읽도록 쓰는 지문"""
+    h = hashlib.md5()
+    for f in sorted(DATA.glob("*.csv")):
+        h.update(f.name.encode()); h.update(f.read_bytes())
+    return h.hexdigest()
+
+
 @st.cache_data
-def load():
+def load(version: str):
     m = pd.read_csv(DATA / "monthly.csv", parse_dates=["month"])
     m["type"] = np.where(m["category"].isin(OTHER), "기타", m["category"])
     r = pd.read_csv(DATA / "rates.csv", parse_dates=["month"])
@@ -232,7 +241,7 @@ def decompose(d):
     return d.assign(mkt=d["na0"] * rm, mix=d["na0"] * (rg - rm), share=d["flow"] - d["na0"] * rg)
 
 
-M, R, P, PI, PS, CO, MP, AM, PR, DS, CHK = load()
+M, R, P, PI, PS, CO, MP, AM, PR, DS, CHK = load(data_version())
 ALIVE = P[P["na_end"] > 0]
 MKT_NA = ALIVE["na_end"].sum()
 MGRS = ALIVE.groupby("manager")["na_end"].sum().sort_values(ascending=False)
