@@ -70,7 +70,12 @@ st.markdown(f"""
 .stMarkdown, [data-baseweb="select"], [data-baseweb="tab"] {{ font-family: {FONT}; }}
 .stApp {{ background: #f4f6f9; }}
 header[data-testid="stHeader"] {{ background: transparent; }}
-[data-testid="stToolbar"], [data-testid="stDecoration"], #MainMenu, footer {{ display: none !important; }}
+/* 툴바 자체는 남긴다: 사이드바 펼침 버튼(stExpandSidebarButton)이 툴바 안에 있다 */
+[data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
+[data-testid="stDecoration"], #MainMenu, footer {{ display: none !important; }}
+[data-testid="stToolbar"] {{ background: transparent; }}
+[data-testid="stExpandSidebarButton"] {{ background: #fff; border: 1px solid #e3e7ee; border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(16,24,40,.08); }}
 [data-testid="stMainBlockContainer"], .block-container {{ max-width: 1240px; padding-top: 1.6rem; padding-bottom: 5rem; }}
 [data-testid="stVerticalBlock"] {{ gap: 1.1rem; }}
 
@@ -193,6 +198,14 @@ section[data-testid="stSidebar"] > div {{ padding-top: 0; }}
   .kpis, .finds, .guide {{ grid-template-columns: 1fr 1fr; }}
   .hero {{ padding: 30px 26px; }} .hero h1 {{ font-size: 28px; }}
   .tl {{ flex-wrap: wrap; }} .tl .seg {{ flex: 1 1 30% !important; }}
+}}
+@media (max-width: 640px) {{
+  [data-testid="stMainBlockContainer"], .block-container {{ padding-left: 14px; padding-right: 14px; padding-top: 3.2rem; }}
+  .finds, .guide {{ grid-template-columns: 1fr; }}
+  .kpis {{ grid-template-columns: 1fr 1fr; gap: 10px; }}
+  .hero {{ padding: 24px 20px; border-radius: 16px; }} .hero h1 {{ font-size: 23px; }} .hero .lede {{ font-size: 14.5px; }}
+  .defs {{ grid-template-columns: 1fr !important; }} .defs div.k {{ border-bottom: 0; padding-bottom: 0; }}
+  .tl .seg {{ flex: 1 1 45% !important; min-width: 0; }}
 }}
 </style>
 """, unsafe_allow_html=True)
